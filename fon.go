@@ -46,7 +46,7 @@ const (
 // Sentinel errors. Errors reported by the native library wrap the sentinel that
 // matches their result code, so errors.Is(err, ErrNotFound) works on them.
 var (
-	// ErrNotFound reports that a key or record id is absent.
+	// ErrNotFound reports an absent key or record ID, or an unavailable lookup index.
 	ErrNotFound = errors.New("fon: not found")
 
 	// ErrTypeMismatch reports that a key holds a value of another type.
@@ -58,8 +58,8 @@ var (
 	// ErrStaleView reports that a view outlived the value it was created from.
 	ErrStaleView = errors.New("fon: stale view")
 
-	// ErrClosed reports use of a closed dump or collection, or of a collection
-	// that was moved into another container.
+	// ErrClosed reports use of a closed native value or of a collection that
+	// was moved into another container.
 	ErrClosed = errors.New("fon: closed")
 )
 

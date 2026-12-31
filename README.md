@@ -16,6 +16,8 @@ typed and can nest.
 - **Byte-oriented parsing** — reads straight from `[]byte` and tolerates a UTF-8
   byte order mark.
 - **Editable in memory** — add, set, replace and remove fields and records, then save.
+- **Queries and indexed reads** — filter, order and project records, or open a
+  large file for read-only access to individual records and query results.
 - **Z85 encoding** for raw blobs (5 ASCII characters per 4 bytes).
 - **Explicit ownership** — `Collection` values are either owned or views, and a
   view whose data changed returns `ErrStaleView` instead of reading freed memory.
@@ -231,6 +233,92 @@ A key that contains `=`, `"`, `{`, `}`, `[`, `]`, CR or LF is rejected with a
 `*FonError` whose `Code` is `ResultInvalidArgument`. A value passed with such a
 key stays owned by the caller.
 
+### Querying and editing a dump
+
+Use `Select` for owned projections and `SelectIDs` when only record IDs are
+needed. Both return results in query order. A projected path such as `meta.x`
+is stored under the literal key `meta.x`. Missing projected fields are omitted.
+`SELECT *` preserves the full record structure.
+
+```go
+func largestShapeIDs(dump *fon.Dump) ([]uint64, error) {
+	return dump.SelectIDs(
+		"SELECT * WHERE canvasId IN (7, 8) AND width BETWEEN 10 AND 30 ORDER BY width DESC LIMIT 5",
+		0,
+	)
+}
+
+
+func shiftCanvas(dump *fon.Dump) (int64, error) {
+	return dump.Execute("UPDATE SET x = x + 10 WHERE canvasId = 7", 0)
+}
+```
+
+`SELECT` supports `WHERE`, `ORDER BY` with `ASC` or `DESC`, and `LIMIT`. The
+default order is increasing record ID. Predicates support comparisons, `IN`,
+inclusive `BETWEEN`, `EXISTS(path)`, parentheses, `AND` and `OR`. Use
+`ParseSelect` to reuse a query with `SelectCompiled`, `SelectIDsCompiled` or
+`Matches`. `Matches` evaluates only the `WHERE` predicate on a single collection.
+For query and edit methods, a positive `maxThreads` caps the worker count.
+Zero or a negative value uses all cores.
+
+`Execute` accepts `UPDATE SET ... WHERE ...` and `DELETE WHERE ...`, each with
+optional `LIMIT`. Updates assign existing top-level scalars and preserve their
+types. A failed assignment, such as integer overflow, aborts the entire edit.
+`Execute` returns the affected record count. Call `SerializeToFile` to save.
+
+### Indexed reads
+
+`OpenIndexedFile` scans a file to build a table of record offsets and any
+requested scalar field indexes. For an in-memory source, `OpenIndexedBytes`
+makes its own copy of the bytes. The indexes stay in memory. File access is
+read-only, and the application chooses when and which records to read.
+
+```go
+func printCanvasWidths(path string) error {
+	var drawing *fon.IndexedFile
+	var err error
+	drawing, err = fon.OpenIndexedFile(path, "canvasId")
+	if err != nil {
+		return err
+	}
+	defer drawing.Close()
+
+	var rows []fon.Row
+	rows, err = drawing.Select("SELECT width WHERE canvasId = 37 ORDER BY width DESC LIMIT 10", 0)
+	if err != nil {
+		return err
+	}
+	var row fon.Row
+	for _, row = range rows {
+		defer row.Collection.Close()
+	}
+	for _, row = range rows {
+		var width float32
+		width, err = row.Collection.GetFloat("width")
+		if err != nil {
+			return err
+		}
+		fmt.Println(row.ID, width)
+	}
+	return nil
+}
+```
+
+- `Get(id)` loads one owned record and returns `nil, nil` when the ID is absent.
+  `ByteRange(id)` returns source offsets with an exclusive end.
+- `Lookup(field, value)` returns IDs directly. An unavailable index reports
+  `ErrNotFound`. An indexed value with zero matches yields an empty slice.
+- Equality and `IN` predicates can use top-level field indexes to narrow the
+  records read by `Select`. Unindexed predicates may scan the entire source.
+  Result rows are owned by the caller. A full parse validates every value.
+- Pass known field names when opening for one scan. `CreateIndex(field)` and
+  `Execute("CREATE INDEX ON field")` add an index on demand.
+- Keep the file unchanged while attached. `Detach` releases the source and
+  keeps `Size`, `ByteRange` and `Lookup` available. `RebindFile` or `RebindBytes`
+  reuses the table without rescanning. Rebind checks the length only, so use
+  identical bytes including line endings. Open a new index after a source changes.
+
 ### Binary data and parse options
 
 ```go
@@ -259,10 +347,14 @@ by that call.
 ## Memory and lifetime
 
 **Owned values.** `NewCollection`, `Clone` and `DeserializeCollectionFromBytes`
-return owned collections. `NewDump`, `DeserializeDumpFromBytes` and
+return owned collections. So do `IndexedFile.Get` and each collection from
+`Dump.Select` and `IndexedFile.Select`, including their compiled variants.
+`NewDump`, `DeserializeDumpFromBytes` and
 `DeserializeDumpFromFile` return owned dumps. Owned values hold native memory,
 so call `Close` when you are done with them. The garbage collector releases an
-unreachable owned value as well, but when that happens is not defined.
+unreachable owned value as well, but when that happens is not defined. Call
+`Close` on a parsed `Select` and an `IndexedFile` when finished. Each selected
+collection remains usable after its source and query are closed.
 
 **Views.** `Dump.Get` and `Dump.Range` return record views. `GetCollection` and
 `GetCollectionArray` return nested views. A view never owns memory: do not close
@@ -291,9 +383,8 @@ new view from the parent.
 `ErrClosed`. `Close` does nothing on a view or on a value that was moved into a
 container.
 
-**Goroutines.** A `Dump`, a `Collection` and their views are not safe for
-concurrent use. Do not use the same dump or collection tree from two goroutines
-at the same time, and do not close it while another goroutine is using it.
+**Goroutines.** Use a `Dump`, `IndexedFile` or collection tree from one goroutine
+at a time. Close a parsed query only after all uses of it have completed.
 
 **Errors.** Failures are reported as `error` values that work with `errors.Is`:
 an absent key or id matches `ErrNotFound`, a wrong type matches
@@ -314,6 +405,9 @@ stale view matches `ErrStaleView`, and use after close or move matches
 | `DeserializeCollectionFromBytes(data []byte) (*Collection, error)` | Parse one record into a new owned collection. |
 | `DeserializeDumpFromBytes(data []byte, maxThreads int) (*Dump, error)` | Parse a multi-line buffer into a new owned dump. |
 | `DeserializeDumpFromFile(path string, maxThreads int) (*Dump, error)` | Read a `.fon` file into a new owned dump. A missing file reports `ResultFileNotFound`. |
+| `ParseSelect(sql string) (*Select, error)` | Parse a reusable SELECT query. |
+| `OpenIndexedFile(path string, fields ...string) (*IndexedFile, error)` | Open a read-only indexed source from a file. |
+| `OpenIndexedBytes(data []byte, fields ...string) (*IndexedFile, error)` | Open a read-only indexed source from copied bytes. |
 
 ### Collection
 
@@ -384,8 +478,33 @@ replaces) and `Get<Kind>` (fails with `ErrNotFound` or `ErrTypeMismatch`):
 | `Ids() ([]uint64, error)` | Ids of all records in ascending order. |
 | `Get(id uint64) (*Collection, error)` | Record view of the record with `id`. Fails with `ErrNotFound` if the id is absent. |
 | `Range(fn func(id uint64, c *Collection) bool) error` | Call `fn` with a record view of each record in ascending id order, until `fn` returns false. |
+| `Select(sql string, maxThreads int) ([]Row, error)` | Query original IDs and owned projections in query order. |
+| `SelectCompiled(query *Select, maxThreads int) ([]Row, error)` | Run a reusable query and return owned projections. |
+| `SelectIDs(sql string, maxThreads int) ([]uint64, error)` | Query original IDs without copying record values. |
+| `SelectIDsCompiled(query *Select, maxThreads int) ([]uint64, error)` | Run a reusable query and return IDs only. |
+| `Execute(sql string, maxThreads int) (int64, error)` | Apply an atomic UPDATE or DELETE and return the affected count. |
 | `SerializeToBytes(maxThreads int) ([]byte, error)` | Serialize one record per line. |
 | `SerializeToFile(path string, maxThreads int) error` | Write the dump to a `.fon` file. |
+
+### Select and IndexedFile
+
+A `Select` has `Matches(collection *Collection) (bool, error)` and `Close()`.
+Each `Row` has an `ID uint64` and an owned `Collection *Collection`.
+
+| IndexedFile member | Description |
+|--------------------|-------------|
+| `Close()` | Release the source and index. |
+| `Size() int64` | Number of records. |
+| `Get(id uint64) (*Collection, error)` | Read one owned record, or `nil` for an absent ID. |
+| `ByteRange(id uint64) (start, end uint64, found bool, err error)` | Return the source byte range, with an exclusive end. |
+| `Lookup(field string, value any) ([]uint64, error)` | Look up a scalar in an index and return IDs in file order. |
+| `Select(sql string, maxThreads int) ([]Row, error)` | Query the source and return owned projections. |
+| `SelectCompiled(query *Select, maxThreads int) ([]Row, error)` | Run a reusable query on the source. |
+| `CreateIndex(field string) error` | Build an in-memory index for one top-level scalar field. |
+| `Execute(sql string) error` | Run `CREATE INDEX ON field`. |
+| `Detach() error` | Close the source and retain the indexes. |
+| `RebindFile(path string) error` | Reuse a detached index with identical file data. |
+| `RebindBytes(data []byte) error` | Reuse a detached index with identical bytes. |
 
 ## Build and test
 

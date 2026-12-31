@@ -14,9 +14,9 @@ import (
 // Collection is a FON record: an ordered map from keys to typed values.
 //
 // A Collection is either owned or a view:
-//   - An owned collection comes from NewCollection, Clone or
-//     DeserializeCollectionFromBytes. It owns native memory and is released by
-//     Close, or by the garbage collector once it is unreachable.
+//   - An owned collection comes from NewCollection, Clone,
+//     DeserializeCollectionFromBytes, IndexedFile.Get or a query result.
+//     It owns native memory and is released by Close or by the finalizer.
 //   - A view is borrowed: it comes from Dump.Get (a record view) or from a
 //     nested getter such as GetCollection or GetCollectionArray (a nested view).
 //     A view never owns native memory. It keeps its owner (the dump, or the
