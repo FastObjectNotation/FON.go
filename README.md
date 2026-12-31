@@ -1,5 +1,3 @@
-<img align="right" src="https://raw.githubusercontent.com/FastObjectNotation/.github/main/profile/icon.png" width="72" height="72" alt="FON">
-
 # FON for Go
 
 [![CI](https://github.com/FastObjectNotation/FON.go/actions/workflows/ci.yml/badge.svg)](https://github.com/FastObjectNotation/FON.go/actions/workflows/ci.yml)
