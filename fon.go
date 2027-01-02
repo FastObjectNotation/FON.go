@@ -41,6 +41,12 @@ const (
 	ResultTypeMismatch    = C.FON_ERROR_TYPE_MISMATCH
 	ResultAlreadyExists   = C.FON_ERROR_ALREADY_EXISTS
 	ResultStaleView       = C.FON_ERROR_STALE_VIEW
+	ResultSourceUnavailable = C.FON_ERROR_SOURCE_UNAVAILABLE
+	ResultSourceModified    = C.FON_ERROR_SOURCE_MODIFIED
+	ResultIndexInvalidated  = C.FON_ERROR_INDEX_INVALIDATED
+	ResultDataCorrupted     = C.FON_ERROR_DATA_CORRUPTED
+	ResultReadFailed        = C.FON_ERROR_READ_FAILED
+	ResultNotLoaded         = C.FON_ERROR_NOT_LOADED
 )
 
 // Sentinel errors. Errors reported by the native library wrap the sentinel that

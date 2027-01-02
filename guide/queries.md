@@ -83,5 +83,73 @@ func printGroupScores(path string) error {
   `Execute("CREATE INDEX ON field")` add an index on demand.
 - Keep the file unchanged while attached. `Detach` releases the source and
   keeps `Size`, `ByteRange` and `Lookup` available. `RebindFile` or `RebindBytes`
-  reuses the table without rescanning. Rebind checks the length only, so use
-  identical bytes including line endings. Open a new index after a source changes.
+  checks the length and reads the source to verify its checksum before reusing
+  the table. Open a new index after a source changes.
+
+## Deferred fields
+
+Use `LazyFile` to open a document while leaving selected values on disk.
+Opening scans all bytes once and keeps an in-memory directory of top-level
+fields. A byte-array source is copied in full. Use a file path for bounded
+input buffering. No index or cache files are created.
+
+```go
+func updateScore() error {
+    var threshold int64 = 1_048_576
+    policy := &fon.LazyFields{Types: "r", Fields: []string{"history"}, Limit: &threshold}
+    file, err := fon.OpenLazyFile("records.fon", policy)
+    if err != nil {
+        return err
+    }
+    defer file.Close()
+    var small int64 = 65_536
+    if _, err := file.Preload(&fon.LazyFields{Limit: &small}, 0); err != nil {
+        return err
+    }
+    payload, err := file.Load(0, "payload")
+    if err != nil {
+        return err
+    }
+    payload.Close()
+    if err := file.Unload(0, "payload"); err != nil {
+        return err
+    }
+    changes, err := fon.DeserializeCollectionFromBytes([]byte("score=i:42"))
+    if err != nil {
+        return err
+    }
+    defer changes.Close()
+    if err := file.Update(0, changes); err != nil {
+        return err
+    }
+    return file.SaveNew("updated.fon")
+}
+```
+
+A nil opening policy defers RAW. An explicit policy uses exactly the supplied
+types. A nil preload policy selects every remaining field. Schedule background
+calls in a goroutine. Calls on the same file run one at a time.
+
+The opening policy defers RAW by default. A matching type letter, a named
+field or a size above the limit defers that field. Use an empty type string
+to select by name or size alone. Arrays and nested objects load as a unit.
+Sizes count encoded bytes, including quotes and brackets.
+
+Preloading selects remaining fields by type or name, then applies the
+inclusive size limit to each value. Omit both filters to select all types.
+Call it again without a size limit to finish loading. Earlier successful
+batches remain available if a later batch fails.
+
+Use `Fields` to inspect original offsets, sizes, types and current load
+and edit flags. `Get` returns a snapshot of loaded fields. Loading one field
+returns a separate one-field snapshot. `Update` replaces existing top-level
+fields. Edited fields cannot be unloaded.
+
+Keep the source unchanged. Range reads check file metadata and the selected
+bytes. `Verify` checks the full source checksum. A checksum detects changes
+since opening. It cannot validate a payload that was already malformed.
+Decoding errors may surface only on load. Reopen after a checkout or merge.
+
+Use `SaveNew` to stream the complete document to a new path. Unchanged bytes
+are copied directly, including deferred values. Existing paths are refused.
+Serializing the full document into memory allocates the complete output.

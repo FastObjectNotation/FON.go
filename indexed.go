@@ -178,9 +178,7 @@ func (f *IndexedFile) Detach() error {
 	return nativeError(result, &nativeErr)
 }
 
-// RebindFile attaches file data to a detached index without rescanning. The
-// caller must ensure the file has identical bytes, including line endings.
-// RebindFile checks only the length.
+// RebindFile reuses the detached index after verifying the file length and checksum.
 func (f *IndexedFile) RebindFile(path string) error {
 	var source *C.uint8_t
 	var size C.int64_t
@@ -188,8 +186,7 @@ func (f *IndexedFile) RebindFile(path string) error {
 	return f.rebind(source, size, 1)
 }
 
-// RebindBytes attaches a native copy of data to a detached index without
-// rescanning. The caller must ensure identical bytes. Only length is checked.
+// RebindBytes attaches a copy after verifying its length and checksum.
 func (f *IndexedFile) RebindBytes(data []byte) error {
 	var source *C.uint8_t = (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(data)))
 	return f.rebind(source, C.int64_t(len(data)), 0)
