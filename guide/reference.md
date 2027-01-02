@@ -77,7 +77,7 @@ found. On Linux and macOS, add `-Wl,-rpath,/path/to/lib` to `CGO_LDFLAGS` or set
 
 | Function | Description |
 |----------|-------------|
-| `NativeVersion() string` | Version of the native library, for example `0.6.0`. |
+| `NativeVersion() string` | Version of the native library, for example `0.7.0`. |
 | `SetRawUnpack(enable bool)` | Decode raw blobs while parsing. Off by default. Applies to the whole process. |
 | `SetMaxDepth(depth int)` | Nesting limit used when parsing. Default 64; values below 1 are clamped to 1. |
 | `DeserializeCollectionFromBytes(data []byte) (*Collection, error)` | Parse one record into a new owned collection. |
@@ -183,6 +183,35 @@ Each `Row` has an `ID uint64` and an owned `Collection *Collection`.
 | `Detach() error` | Close the source and retain the indexes. |
 | `RebindFile(path string) error` | Reuse a detached index with identical file data. |
 | `RebindBytes(data []byte) error` | Reuse a detached index with identical bytes. |
+
+### LazyFile
+
+[Examples and load policies](queries.md#deferred-fields) cover staged loading
+and editing. Opening scans the entire source once. Only selected top-level
+values are deferred. Each array or nested object is a single value.
+
+| Operation | Behavior |
+| --- | --- |
+| `fon.OpenLazyFile(path, nil)` | Defers RAW by default. Select by type, name or encoded size. |
+| `Get(id)` | Returns an independent snapshot of loaded fields. |
+| `Fields(id)` | Reports original byte ranges and types, plus loaded and dirty flags. |
+| `Load(id, key)` | Reads one field on demand and returns a one-field snapshot. |
+| `Unload(id, key)` | Releases a clean value. Existing snapshots remain valid. |
+| `Preload(policy, maxThreads)` | Loads matching deferred fields up to a per-value size limit and returns the count. |
+| `Update(id, changes)` | Replaces existing fields in memory. |
+| `Verify()` | Checks all source bytes against the original checksum. |
+| `SaveNew(path)` | Streams the complete document to a new path, preserving untouched bytes. |
+| `SerializeToBytes()` | Materializes the complete output in memory. |
+
+Set `Types` to an empty string to select only by field name or size.
+`Limit` defers values strictly above the threshold, including quotes or
+brackets in the byte count. The application chooses when to preload.
+Keep the source unchanged. Rebinding a detached record index now checks the
+length and checksum before reusing offsets.
+
+Use `*LazyFields` for the opening and preload policies. `Limit` is a pointer
+to an `int64`. A nil preload policy selects all remaining fields. Close each
+returned collection. Inspect `FonError.Code` using the `Result` constants.
 
 ## Build and test
 

@@ -61,6 +61,11 @@ func main() {
 Use `fon.DeserializeDumpFromFile(path, 0)` to load an editable dump.
 Use `fon.OpenIndexedFile(path, "id")` for read-only access by ID or query.
 
+Use `fon.OpenLazyFile(path, nil)` to leave RAW fields on disk after an initial scan.
+[Deferred fields](https://github.com/FastObjectNotation/FON.go/blob/master/guide/queries.md#deferred-fields)
+can also be selected by name or size. Load them on demand and save edits
+without loading the remaining values into memory.
+
 ## Documentation
 
 - [Reading, writing and editing records](https://github.com/FastObjectNotation/FON.go/blob/master/guide/records.md)
